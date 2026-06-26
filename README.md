@@ -29,39 +29,41 @@ graph TD
 
 ## 🚀 Key Features
 
-* **Isolated Sandboxing**: Every simulation runs inside ephemeral or persistent containerized sandboxes managed via the Daytona SDK.
-* **Dual Target Configuration**:
-  * **🎯 Built-in Dummy App**: A vulnerable Express application running inside Daytona containing real coding weaknesses.
-  * **🌐 Custom Target**: Operators can input a public URL or supply a Docker container image to pentest custom environments.
-* **Intelligent Attack Generator**: 
-  * **Fuzzing Profile**: Iterates through an ordered list of unique routes and payload combinations exactly once per pass without redundant duplicates.
-  * **Stress Profile**: Floods latency-sensitive endpoints to evaluate performance degradation.
-* **Real-time SOC Telemetry**: Streaming updates of response metrics, average latencies, and transaction events (with HTTP `4xx` client responses categorized as acceptable green indicators, while server-side `5xx` errors and connection timeouts display in alert red).
-* **Scrollable AI Incident Forensics Panel**: Generates structured reports via Gemini covering:
-  * Executive Summary
-  * Root Cause Analysis
-  * Vulnerabilities Found
-  * Severity Rating (Low/Medium/High/Critical)
-  * Actionable Recommendations
+- **Isolated Sandboxing**: Every simulation runs inside ephemeral or persistent containerized sandboxes managed via the Daytona SDK.
+- **Dual Target Configuration**:
+  - **🎯 Built-in Dummy App**: A vulnerable Express application running inside Daytona containing real coding weaknesses.
+  - **🌐 Custom Target**: Operators can input a public URL or supply a Docker container image to pentest custom environments.
+- **Intelligent Attack Generator**:
+  - **Fuzzing Profile**: Iterates through an ordered list of unique routes and payload combinations exactly once per pass without redundant duplicates.
+  - **Stress Profile**: Floods latency-sensitive endpoints to evaluate performance degradation.
+- **Real-time SOC Telemetry**: Streaming updates of response metrics, average latencies, and transaction events (with HTTP `4xx` client responses categorized as acceptable green indicators, while server-side `5xx` errors and connection timeouts display in alert red).
+- **Scrollable AI Incident Forensics Panel**: Generates structured reports via Gemini covering:
+  - Executive Summary
+  - Root Cause Analysis
+  - Vulnerabilities Found
+  - Severity Rating (Low/Medium/High/Critical)
+  - Actionable Recommendations
 
 ---
 
 ## 🛠️ Security Simulation Vectors
 
 ### A. Attack Vector Profiles
-* **API Route Fuzzing**: Probes standard endpoints (`/`, `/api/test`, `/admin`, etc.) and injects standard payloads:
-  * **SQL Injection**: Tests `' OR '1'='1` and SQL comment sequences on `/api/login`.
-  * **Cross-Site Scripting (XSS)**: Injects script tags.
-  * **Command Injection**: Attempts shell execution on `/api/execute?cmd=...`.
-  * **Directory Traversal**: Probes local file inclusions on `/api/files?file=...` (e.g. `../../../../etc/passwd`).
-* **Latency Stress**: Bursts requests to `/api/data` with variable delays to test thread-pool exhaustion.
-* **Basic Load Test**: Standard GET/POST smoke test rotation.
+
+- **API Route Fuzzing**: Probes standard endpoints (`/`, `/api/test`, `/admin`, etc.) and injects standard payloads:
+  - **SQL Injection**: Tests `' OR '1'='1` and SQL comment sequences on `/api/login`.
+  - **Cross-Site Scripting (XSS)**: Injects script tags.
+  - **Command Injection**: Attempts shell execution on `/api/execute?cmd=...`.
+  - **Directory Traversal**: Probes local file inclusions on `/api/files?file=...` (e.g. `../../../../etc/passwd`).
+- **Latency Stress**: Bursts requests to `/api/data` with variable delays to test thread-pool exhaustion.
+- **Basic Load Test**: Standard GET/POST smoke test rotation.
 
 ### B. Vulnerability Pitfalls Modeled
-* Unhandled parameter exceptions (triggering `TypeErrors`).
-* Direct shell execution (`child_process.exec`) without query input validation.
-* File-system operations without path resolution checks.
-* SQL string concatenations in authorization controllers.
+
+- Unhandled parameter exceptions (triggering `TypeErrors`).
+- Direct shell execution (`child_process.exec`) without query input validation.
+- File-system operations without path resolution checks.
+- SQL string concatenations in authorization controllers.
 
 ---
 
@@ -70,18 +72,24 @@ graph TD
 You can deploy the entire stack (both the main Sentinel application and the vulnerable target app) directly into persistent Daytona Cloud sandboxes.
 
 ### 1. Initial Cloud Deployment
+
 To deploy both applications from scratch:
+
 ```bash
 node backend/deploy_to_daytona.js
 ```
+
 This script will:
-* Authenticate with the Daytona Cloud API using your `.env` keys.
-* Create a sandbox for the target vulnerable app, build it, run it, and export its public preview URL.
-* Create a sandbox for the Sandbox Sentinel dashboard, upload the pre-built frontend (`frontend/dist`) and backend, configure `.env` variables inside it, launch the server, and export the dashboard public preview URL.
-* Save the sandbox configuration details to `deployment.json`.
+
+- Authenticate with the Daytona Cloud API using your `.env` keys.
+- Create a sandbox for the target vulnerable app, build it, run it, and export its public preview URL.
+- Create a sandbox for the Sandbox Sentinel dashboard, upload the pre-built frontend (`frontend/dist`) and backend, configure `.env` variables inside it, launch the server, and export the dashboard public preview URL.
+- Save the sandbox configuration details to `deployment.json`.
 
 ### 2. Redeploying Updates
+
 If you make modifications to the source code or frontend and want to update the running Daytona Sandbox without creating new sandboxes:
+
 1. Rebuild the frontend locally:
    ```bash
    cd frontend
@@ -98,11 +106,13 @@ If you make modifications to the source code or frontend and want to update the 
 ## 🚀 Local Quick Start Guide
 
 ### Prerequisites
+
 - Node.js (v18+)
 - Daytona Account & API Key
 - Gemini API Key (Google AI Studio)
 
 ### 1. Environment Setup
+
 Create a `.env` file at the project root containing your API credentials:
 
 ```env
@@ -119,17 +129,21 @@ NODE_ENV=development
 ```
 
 ### 2. Install and Run the Backend API
+
 ```bash
 cd backend
 npm install
 npm start
 ```
+
 The backend server will run on `http://localhost:3001`. You can test health check at `http://localhost:3001/health`.
 
 ### 3. Install and Run the Frontend Dashboard
+
 ```bash
 cd ../frontend
 npm install
 npm run dev
 ```
+
 Open `http://localhost:5173` (or the printed port) in your browser.
