@@ -1,0 +1,11 @@
+{
+  "deployedAt": "2026-06-26T11:47:40.866Z",
+  "sentinel": {
+    "sandboxId": "28a6271b-4212-4559-bf35-5dad23c64e66",
+    "url": "https://3001-28a6271b-4212-4559-bf35-5dad23c64e66.daytonaproxy01.eu"
+  },
+  "dummyApp": {
+    "sandboxId": "8a14629e-52d3-481e-8e12-3cabe19d45fd",
+    "url": "https://8080-8a14629e-52d3-481e-8e12-3cabe19d45fd.daytonaproxy01.eu"
+  }
+}

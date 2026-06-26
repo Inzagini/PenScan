@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './App.css';
 
-const API_BASE = 'http://localhost:3001';
+const API_BASE = window.location.hostname === 'localhost'
+  ? 'http://localhost:3001'
+  : '';  // Same origin when deployed on Daytona (backend serves frontend too)
+
 
 function App() {
   // Test run state

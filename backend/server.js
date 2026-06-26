@@ -20,6 +20,14 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json());
 
+// Serve static frontend build if available
+const frontendBuild = path.join(__dirname, '../frontend/dist');
+import { existsSync } from 'fs';
+if (existsSync(frontendBuild)) {
+  app.use(express.static(frontendBuild));
+  console.log(`📦 Serving frontend build from ${frontendBuild}`);
+}
+
 // Initialize Daytona integration client
 const daytonaClient = new DaytonaClient();
 
@@ -218,6 +226,13 @@ app.post('/api/test/:id/stop', async (req, res) => {
     status: 'stopped'
   });
 });
+
+// Catch-all: Serve React frontend for non-API routes (SPA routing)
+if (existsSync(frontendBuild)) {
+  app.get('*', (req, res) => {
+    res.sendFile(path.join(frontendBuild, 'index.html'));
+  });
+}
 
 // Start listening
 app.listen(PORT, () => {
