@@ -1,151 +1,208 @@
-import { addTelemetryEvent, getTestRun } from './telemetry.js';
+import { addTelemetryEvent, getTestRun, updateTestRunStatus } from './telemetry.js';
 
-// Store active simulation intervals/loops by testRunId
+// Store active simulation abort controllers by testRunId
 const activeAttacks = new Map();
 
-// Helper to pick a random item from array
-const randomChoice = (arr) => arr[Math.floor(Math.random() * arr.length)];
+// ─────────────────────────────────────────────────────────────────────────────
+// Build the complete fuzz test-plan: every unique route × payload combination.
+// Each entry is a ready-to-fire request descriptor — no random picks, no repeats.
+// ─────────────────────────────────────────────────────────────────────────────
+function buildFuzzPlan() {
+  const plan = [];
 
-// Payloads for route fuzzing and payload injection
-const FUZZ_PAYLOADS = [
-  { body: {}, query: '', desc: 'Empty body' },
-  { body: { username: 'admin' }, query: '', desc: 'Missing password' },
-  { body: { password: 'pass' }, query: '', desc: 'Missing username' },
-  { body: { username: 'admin', password: "' OR '1'='1" }, query: '', desc: 'SQL Injection attempt' },
-  { body: { username: 'admin', password: "admin' --" }, query: '', desc: 'SQL Injection alternate' },
-  { body: { username: 'admin', password: 'password123' }, query: 'crash=true', desc: 'Query crash flag' },
-  { body: null, query: '', malformed: true, desc: 'Malformed JSON payload' }
-];
+  // ── Plain GET routes (test each once) ──
+  const getRoutes = [
+    { path: '/',                  desc: 'Root page' },
+    { path: '/api/test',          desc: 'Health/test endpoint' },
+    { path: '/api/data',          desc: 'Data endpoint' },
+    { path: '/api/data?delay=500',desc: 'Data with delay param' },
+    { path: '/nonexistent-route', desc: 'Probing non-existent route' },
+    { path: '/admin',             desc: 'Admin - no auth' },
+    { path: '/admin',             desc: 'Admin - with JWT token', headers: { Authorization: 'Bearer jwt_admin_sentinel_token_abc' } },
+    { path: '/.env',              desc: 'Sensitive file probe' },
+    { path: '/api/users',         desc: 'User list probe' },
+    { path: '/api/config',        desc: 'Config endpoint probe' },
+  ];
 
-const FUZZ_ROUTES = [
-  { path: '/', method: 'GET' },
-  { path: '/api/test', method: 'GET' },
-  { path: '/admin', method: 'GET' },
-  { path: '/api/data', method: 'GET' },
-  { path: '/nonexistent-route', method: 'GET' },
-  { path: '/api/login', method: 'POST' }
-];
-
-export async function startAttackSimulation(testRunId, targetUrl, intensity = 'low') {
-  if (activeAttacks.has(testRunId)) {
-    return;
+  for (const r of getRoutes) {
+    plan.push({
+      route: r.path.split('?')[0],
+      path: r.path,
+      method: 'GET',
+      headers: r.headers || {},
+      body: null,
+      desc: r.desc,
+    });
   }
 
-  // Map intensity to total request count (run-once batch)
-  let totalRequests = 50;
-  let intervalMs = 200; // 5 req/s
-  if (intensity === 'medium') { totalRequests = 150; intervalMs = 50; }  // 20 req/s
-  if (intensity === 'high')   { totalRequests = 300; intervalMs = 20; }  // 50 req/s
+  // ── POST /api/login — each fuzz payload once ──
+  const loginPayloads = [
+    { body: {},                                                      desc: 'Empty body' },
+    { body: { username: 'admin' },                                   desc: 'Missing password' },
+    { body: { password: 'pass' },                                    desc: 'Missing username' },
+    { body: { username: 'admin', password: "' OR '1'='1" },          desc: 'SQL Injection classic' },
+    { body: { username: 'admin', password: "admin' --" },            desc: 'SQL Injection comment' },
+    { body: { username: 'admin', password: '\" OR \"1\"=\"1' },      desc: 'SQL Injection double-quote' },
+    { body: { username: '<script>alert(1)</script>', password: 'x' },desc: 'XSS in username' },
+    { body: { username: 'admin', password: 'password123' },          desc: 'Common credential' },
+    { body: { username: 'root',  password: 'root' },                 desc: 'Default root cred' },
+    { body: { username: 'admin', password: 'admin' },                desc: 'Default admin cred' },
+    { body: { username: '../etc/passwd', password: 'x' },            desc: 'Path traversal in field' },
+    { raw: '{"username": "admin",',                                  desc: 'Malformed JSON' },
+    { path: '/api/login?crash=true',
+      body: { username: 'admin', password: 'password123' },          desc: 'Crash flag via query param' },
+  ];
 
-  console.log(`🔥 Starting run-once attack (${totalRequests} requests) on ${targetUrl} for Run ${testRunId} (intensity: ${intensity})`);
+  for (const p of loginPayloads) {
+    plan.push({
+      route: '/api/login',
+      path: p.path || '/api/login',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: p.raw !== undefined ? p.raw : JSON.stringify(p.body),
+      desc: `Login fuzz: ${p.desc}`,
+    });
+  }
+
+  return plan;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Build stress test-plan: varying delays to the latency-sensitive endpoint.
+// ─────────────────────────────────────────────────────────────────────────────
+function buildStressPlan(totalRequests) {
+  const delays = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
+  const plan = [];
+  for (let i = 0; i < totalRequests; i++) {
+    const delay = delays[i % delays.length];
+    plan.push({
+      route: '/api/data',
+      path: delay > 0 ? `/api/data?delay=${delay}` : '/api/data',
+      method: 'GET',
+      headers: {},
+      body: null,
+      desc: `Stress burst (delay=${delay}ms)`,
+    });
+  }
+  return plan;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Build basic smoke test plan: rotate evenly across core endpoints.
+// ─────────────────────────────────────────────────────────────────────────────
+function buildBasicPlan(totalRequests) {
+  const rotation = [
+    { route: '/',          path: '/',          method: 'GET',  body: null, desc: 'Root' },
+    { route: '/api/test',  path: '/api/test',  method: 'GET',  body: null, desc: 'Test endpoint' },
+    { route: '/api/data',  path: '/api/data',  method: 'GET',  body: null, desc: 'Data endpoint' },
+    { route: '/api/login', path: '/api/login', method: 'POST',
+      body: JSON.stringify({ username: 'guest', password: 'wrong' }), desc: 'Login smoke' },
+  ];
+  const plan = [];
+  for (let i = 0; i < totalRequests; i++) {
+    plan.push({ ...rotation[i % rotation.length], headers: { 'Content-Type': 'application/json' } });
+  }
+  return plan;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+export async function startAttackSimulation(testRunId, targetUrl, intensity = 'low') {
+  if (activeAttacks.has(testRunId)) return;
 
   const run = getTestRun(testRunId);
   const attackProfile = run?.attackProfile || 'basic';
 
-  // Use an AbortController so stopAttackSimulation can cancel mid-run
+  // Build the test plan based on profile + intensity
+  let testPlan;
+  let intervalMs = 200;
+
+  if (attackProfile === 'fuzz') {
+    // Fuzz: each unique route+payload exactly once.
+    // Intensity controls how many full passes through the plan.
+    const passes = intensity === 'high' ? 3 : intensity === 'medium' ? 2 : 1;
+    const base = buildFuzzPlan();
+    testPlan = [];
+    for (let p = 0; p < passes; p++) testPlan.push(...base);
+    intervalMs = intensity === 'high' ? 80 : intensity === 'medium' ? 150 : 250;
+
+  } else if (attackProfile === 'stress') {
+    const total = intensity === 'high' ? 300 : intensity === 'medium' ? 150 : 60;
+    testPlan = buildStressPlan(total);
+    intervalMs = intensity === 'high' ? 20 : intensity === 'medium' ? 50 : 200;
+
+  } else {
+    // Basic smoke
+    const total = intensity === 'high' ? 40 : intensity === 'medium' ? 20 : 12;
+    testPlan = buildBasicPlan(total);
+    intervalMs = intensity === 'high' ? 100 : intensity === 'medium' ? 200 : 400;
+  }
+
+  console.log(`🔥 [${attackProfile}/${intensity}] ${testPlan.length} requests planned for Run ${testRunId}`);
+
   const abortController = new AbortController();
   activeAttacks.set(testRunId, abortController);
 
-  // Run asynchronously so we don't block the HTTP response
+  // Fire all requests sequentially, paced by intervalMs
   (async () => {
-    for (let i = 0; i < totalRequests; i++) {
+    for (const step of testPlan) {
       if (abortController.signal.aborted) break;
 
-      // Check if run was externally stopped
       const currentRun = getTestRun(testRunId);
       if (!currentRun || currentRun.status === 'stopped' || currentRun.status === 'error') break;
 
-      let routeInfo = { path: '/', method: 'GET' };
-      let requestOptions = {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' }
-      };
-
-      if (attackProfile === 'stress') {
-        const useDelay = Math.random() > 0.3;
-        routeInfo = {
-          path: useDelay ? `/api/data?delay=${Math.floor(Math.random() * 800) + 200}` : '/api/data',
-          method: 'GET'
-        };
-      } else if (attackProfile === 'fuzz') {
-        routeInfo = randomChoice(FUZZ_ROUTES);
-        if (routeInfo.path === '/api/login') {
-          const payload = randomChoice(FUZZ_PAYLOADS);
-          routeInfo.path += payload.query ? `?${payload.query}` : '';
-          requestOptions.method = 'POST';
-          if (payload.malformed) {
-            requestOptions.body = '{"username": "admin",';
-          } else if (payload.body) {
-            requestOptions.body = JSON.stringify(payload.body);
-          }
-        } else if (routeInfo.path === '/admin') {
-          if (Math.random() > 0.9) {
-            requestOptions.headers['Authorization'] = 'Bearer jwt_admin_sentinel_token_abc';
-          }
-        }
-      } else {
-        const r = Math.random();
-        if (r < 0.6) {
-          routeInfo = { path: '/api/test', method: 'GET' };
-        } else if (r < 0.8) {
-          routeInfo = { path: '/', method: 'GET' };
-        } else {
-          routeInfo = { path: '/api/login', method: 'POST' };
-          requestOptions.body = JSON.stringify({ username: 'guest', password: 'pwd' });
-        }
-      }
-
       const start = Date.now();
       try {
-        const url = `${targetUrl}${routeInfo.path}`;
-        const res = await fetch(url, {
-          ...requestOptions,
-          signal: AbortSignal.timeout(5000)
-        });
+        const url = `${targetUrl}${step.path}`;
+        const fetchOpts = {
+          method: step.method,
+          headers: { 'Content-Type': 'application/json', ...step.headers },
+          signal: AbortSignal.timeout(6000),
+        };
+        if (step.body !== null) fetchOpts.body = step.body;
 
+        const res = await fetch(url, fetchOpts);
         const latency = Date.now() - start;
-        let error = null;
+        let errorNote = null;
 
-        if (!res.ok) {
+        // Capture response details for 5xx — those are real problems
+        if (res.status >= 500) {
           const bodyText = await res.text().catch(() => '');
           try {
             const parsed = JSON.parse(bodyText);
-            error = parsed.error || parsed.message || `HTTP ${res.status}`;
+            errorNote = parsed.error || parsed.message || `HTTP ${res.status}`;
           } catch {
-            error = `HTTP ${res.status}: ${bodyText.substring(0, 100)}`;
+            errorNote = `HTTP ${res.status}`;
           }
         }
 
         addTelemetryEvent(testRunId, {
-          route: routeInfo.path.split('?')[0],
-          method: requestOptions.method,
+          route: step.route,
+          method: step.method,
           status: res.status,
           latency_ms: latency,
-          error
+          error: errorNote,
         });
       } catch (err) {
         addTelemetryEvent(testRunId, {
-          route: routeInfo.path.split('?')[0],
-          method: requestOptions.method,
+          route: step.route,
+          method: step.method,
           status: 503,
           latency_ms: Date.now() - start,
-          error: err.message || 'Connection Timeout'
+          error: err.message || 'Connection Timeout',
         });
       }
 
-      // Pace the requests
       if (!abortController.signal.aborted) {
-        await new Promise(resolve => setTimeout(resolve, intervalMs));
+        await new Promise(r => setTimeout(r, intervalMs));
       }
     }
 
-    // Auto-stop when batch is done (unless externally stopped already)
+    // Auto-stop when plan is fully executed
     activeAttacks.delete(testRunId);
     const finalRun = getTestRun(testRunId);
     if (finalRun && finalRun.status === 'running') {
-      const { updateTestRunStatus } = await import('./telemetry.js');
       updateTestRunStatus(testRunId, 'stopped', { stoppedAt: new Date().toISOString() });
-      console.log(`✅ Run-once batch complete for Run ${testRunId}. Auto-stopped.`);
+      console.log(`✅ Test plan complete for Run ${testRunId}. Auto-stopped.`);
     }
   })();
 }
@@ -158,4 +215,3 @@ export function stopAttackSimulation(testRunId) {
     console.log(`🛑 Stopped attack simulation for Run ${testRunId}`);
   }
 }
-

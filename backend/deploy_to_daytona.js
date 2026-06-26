@@ -126,6 +126,7 @@ async function deploySentinelStack(dummyAppUrl) {
       GEMINI_API_KEY,
       PORT: '3001',
       NODE_ENV: 'production',
+      DUMMY_APP_URL: dummyAppUrl,  // ← so the server knows where the target is
     }
   });
 
@@ -178,6 +179,7 @@ async function deploySentinelStack(dummyAppUrl) {
     `GEMINI_API_KEY=${GEMINI_API_KEY}`,
     `PORT=3001`,
     `NODE_ENV=production`,
+    `DUMMY_APP_URL=${dummyAppUrl}`,  // ← critical: tells server where dummy target lives
   ].join('\n');
   await sandbox.fs.uploadFile(Buffer.from(envContent), '/app/.env');
   console.log('    ✓ .env uploaded');
