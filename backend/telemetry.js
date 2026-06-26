@@ -62,7 +62,13 @@ export function addTelemetryEvent(testRunId, event) {
 
   for (const e of run.events) {
     totalLatency += e.latency_ms;
-    if (e.status >= 400 || e.error) {
+    // Only count real failures:
+    //   5xx = server-side crash/error
+    //   503 with an error message = connection refused / timeout from our catch block
+    // NOT failures: 404 (endpoint missing), 401/403 (auth working), 400 (bad input rejected)
+    const isServerError = e.status >= 500;
+    const isConnectionFailure = e.status === 503 && !!e.error;
+    if (isServerError || isConnectionFailure) {
       failures++;
     }
     if (e.latency_ms > peak) {
