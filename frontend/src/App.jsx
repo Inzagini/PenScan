@@ -240,7 +240,7 @@ function App() {
 
     return last24.map((event, index) => {
       const heightPercent = Math.min((event.latency_ms / maxVal) * 100, 100);
-      const isError = event.status >= 400 || event.error;
+      const isError = event.status >= 500 || event.error;
 
       return (
         <div key={index} className="chart-bar-wrapper" title={`HTTP ${event.status} | Latency: ${event.latency_ms}ms`}>
@@ -455,8 +455,10 @@ function App() {
                   </div>
                 ) : (
                   events.map((event, index) => {
-                    const isError = event.status >= 400 || event.error;
-                    const statusClass = event.status < 300 ? 'ok' : event.status < 400 ? 'warn' : 'error';
+                    const isError = event.status >= 500 || event.error;
+                    const statusClass = (event.status >= 400 && event.status < 500)
+                      ? 'ok'
+                      : (event.status < 300 ? 'ok' : (event.status < 400 ? 'warn' : 'error'));
                     
                     return (
                       <div key={index} className="telemetry-row">
