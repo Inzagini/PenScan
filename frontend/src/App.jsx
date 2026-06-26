@@ -102,14 +102,12 @@ function App() {
         setIntensity(data.intensity || 'low');
         setErrorReason(data.errorReason);
 
-        if (data.metrics) {
-          setMetrics({
-            requests: data.requests || 0,
-            failures: data.failures || 0,
-            avgLatency: data.avgLatency || 0,
-            peakLatency: data.peakLatency || 0
-          });
-        }
+        setMetrics({
+          requests: data.requests || 0,
+          failures: data.failures || 0,
+          avgLatency: data.avgLatency || 0,
+          peakLatency: data.peakLatency || 0
+        });
 
         if (data.events) {
           setEvents(data.events);
