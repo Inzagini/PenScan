@@ -15,6 +15,9 @@ function App() {
 
   // Configuration
   const [target, setTarget] = useState('dummy');
+  const [targetMode, setTargetMode] = useState('dummy'); // 'dummy' | 'url'
+  const [customTargetUrl, setCustomTargetUrl] = useState('');
+  const [dockerImage, setDockerImage] = useState('');
   const [attackProfile, setAttackProfile] = useState('fuzz');
   const [intensity, setIntensity] = useState('low');
 
@@ -59,10 +62,15 @@ function App() {
     setMetrics({ requests: 0, failures: 0, avgLatency: 0, peakLatency: 0 });
 
     try {
+      const payload = { target, attackProfile };
+      if (targetMode === 'url' && customTargetUrl.trim()) {
+        payload.targetUrl = customTargetUrl.trim();
+      }
+
       const res = await fetch(`${API_BASE}/api/test/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target, attackProfile })
+        body: JSON.stringify(payload)
       });
 
       if (!res.ok) {
@@ -71,7 +79,7 @@ function App() {
 
       const data = await res.json();
       setTestRunId(data.testRunId);
-      setStatus('deploying');
+      setStatus('running'); // attack starts immediately — no sandbox spin-up needed
 
       // Start polling telemetry
       startPolling(data.testRunId);
@@ -279,68 +287,92 @@ function App() {
           </div>
           
           <div className="card-body">
+
+            {/* ── Target Mode Tabs ── */}
             <div className="form-group">
-              <label>Target Environment</label>
-              <select 
-                className="form-select" 
-                value={target} 
-                onChange={(e) => setTarget(e.target.value)}
-                disabled={status === 'deploying' || status === 'running' || status === 'analyzing'}
-              >
-                <option value="dummy">Vulnerable Target (Express App)</option>
-              </select>
+              <label>Target Configuration</label>
+              <div className="target-mode-tabs">
+                <button
+                  className={`target-tab ${targetMode === 'dummy' ? 'active' : ''}`}
+                  onClick={() => { setTargetMode('dummy'); setTarget('dummy'); }}
+                  disabled={status === 'running' || status === 'analyzing'}
+                >
+                  🎯 Built-in Dummy App
+                </button>
+                <button
+                  className={`target-tab ${targetMode === 'url' ? 'active' : ''}`}
+                  onClick={() => { setTargetMode('url'); setTarget('custom'); }}
+                  disabled={status === 'running' || status === 'analyzing'}
+                >
+                  🌐 Custom Target
+                </button>
+              </div>
             </div>
 
+            {/* ── Dummy App Info ── */}
+            {targetMode === 'dummy' && (
+              <div className="target-info-card">
+                <span className="target-info-icon">🏴</span>
+                <div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-main)' }}>Vulnerable Express App</div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>Pre-deployed Daytona sandbox with intentional security flaws</div>
+                </div>
+              </div>
+            )}
+
+            {/* ── Custom Target Inputs ── */}
+            {targetMode === 'url' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>Target URL <span style={{ color: 'var(--color-danger)' }}>*</span></label>
+                  <input
+                    className="form-input"
+                    type="url"
+                    placeholder="https://your-app.example.com"
+                    value={customTargetUrl}
+                    onChange={(e) => setCustomTargetUrl(e.target.value)}
+                    disabled={status === 'running' || status === 'analyzing'}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>Docker Image <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>(optional, for reference)</span></label>
+                  <input
+                    className="form-input"
+                    type="text"
+                    placeholder="e.g. nginx:latest or myrepo/myapp:v1"
+                    value={dockerImage}
+                    onChange={(e) => setDockerImage(e.target.value)}
+                    disabled={status === 'running' || status === 'analyzing'}
+                  />
+                </div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', padding: '0.4rem 0.5rem', background: 'rgba(139,92,246,0.07)', borderRadius: '4px', border: '1px solid rgba(139,92,246,0.2)' }}>
+                  ℹ️ The pentester will fire requests directly at the URL above. Make sure it's publicly reachable.
+                </div>
+              </div>
+            )}
+
+            {/* ── Attack Vector Profile ── */}
             <div className="form-group">
               <label>Attack Vector Profile</label>
               <select 
                 className="form-select" 
                 value={attackProfile} 
                 onChange={(e) => setAttackProfile(e.target.value)}
-                disabled={status === 'deploying' || status === 'running' || status === 'analyzing'}
+                disabled={status === 'running' || status === 'analyzing'}
               >
-                <option value="fuzz">API Route Fuzzing & Payload Injection</option>
-                <option value="stress">Latency Stress & Request Flooding</option>
+                <option value="fuzz">API Route Fuzzing &amp; Payload Injection</option>
+                <option value="stress">Latency Stress &amp; Request Flooding</option>
                 <option value="basic">Basic Load / Smoke Test</option>
               </select>
             </div>
 
-            {status === 'running' && (
-              <div className="form-group">
-                <label>Real-Time Attack Intensity</label>
-                <div className="intensity-selector">
-                  <button 
-                    className={`intensity-btn ${intensity === 'low' ? 'active' : ''}`}
-                    onClick={() => handleIntensityChange('low')}
-                    disabled={actionLoading}
-                  >
-                    Low
-                  </button>
-                  <button 
-                    className={`intensity-btn ${intensity === 'medium' ? 'active' : ''}`}
-                    onClick={() => handleIntensityChange('medium')}
-                    disabled={actionLoading}
-                  >
-                    Medium
-                  </button>
-                  <button 
-                    className={`intensity-btn high ${intensity === 'high' ? 'active' : ''}`}
-                    onClick={() => handleIntensityChange('high')}
-                    disabled={actionLoading}
-                  >
-                    High
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Launch / Stop Actions */}
+            {/* ── Launch / Stop Actions ── */}
             <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {status === 'idle' || status === 'stopped' || status === 'error' ? (
                 <button 
                   className="btn btn-primary" 
                   onClick={handleStartTest} 
-                  disabled={actionLoading}
+                  disabled={actionLoading || (targetMode === 'url' && !customTargetUrl.trim())}
                 >
                   {actionLoading ? 'Initializing...' : 'Launch Simulation'}
                 </button>
@@ -350,11 +382,11 @@ function App() {
                   onClick={handleStopTest} 
                   disabled={actionLoading}
                 >
-                  Stop & Tear Down
+                  Stop Run
                 </button>
               )}
 
-              {status === 'running' && (
+              {(status === 'running' || status === 'stopped') && (
                 <button 
                   className="btn btn-secondary" 
                   onClick={handleTriggerAnalysis}
@@ -365,15 +397,6 @@ function App() {
                 </button>
               )}
             </div>
-
-            {status === 'deploying' && (
-              <div className="empty-state" style={{ minHeight: '150px' }}>
-                <div className="loading-spinner"></div>
-                <div className="empty-state-text" style={{ fontSize: '0.8rem', marginTop: '0.5rem' }}>
-                  Creating isolated Daytona sandbox & deploying target app containers. This usually takes 30-40 seconds...
-                </div>
-              </div>
-            )}
 
             {status === 'error' && errorReason && (
               <div style={{ padding: '0.75rem', backgroundColor: 'rgba(244, 63, 94, 0.1)', border: '1px solid var(--border-danger)', borderRadius: '6px', fontSize: '0.8rem', color: 'var(--color-danger)' }}>
