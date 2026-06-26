@@ -131,6 +131,53 @@ app.get('/admin', (req, res) => {
   });
 });
 
+// Vulnerability 4: Command Injection vulnerability simulation
+// Commonly written by beginner developers using child_process.exec without sanitization.
+app.get('/api/execute', (req, res) => {
+  const { cmd } = req.query;
+  if (!cmd) {
+    return res.status(400).json({ error: 'Missing required query parameter "cmd"' });
+  }
+
+  // Detect basic execution attempts to simulate warnings and mock vulnerabilities
+  if (cmd.includes(';') || cmd.includes('|') || cmd.includes('&') || cmd.includes('`') || cmd.includes('$')) {
+    console.warn(`[SECURITY WARNING] Potential Command Injection detected: ${cmd}`);
+    return res.status(500).json({
+      error: 'Command Execution Failure',
+      details: `Execution of script failed. SyntaxError near command concatenations.`
+    });
+  }
+
+  res.status(200).json({
+    status: 'success',
+    output: `mock_exec: pinging ${cmd} ... success`
+  });
+});
+
+// Vulnerability 5: Directory/Path Traversal simulation
+// Commonly written when serving files dynamically without resolving secure paths.
+app.get('/api/files', (req, res) => {
+  const { file } = req.query;
+  if (!file) {
+    return res.status(400).json({ error: 'Missing required query parameter "file"' });
+  }
+
+  if (file.includes('..') || file.includes('/etc') || file.includes('passwd')) {
+    console.warn(`[SECURITY WARNING] Potential Directory Traversal detected: ${file}`);
+    const err = new Error('Permission denied: Accessing outside the sandboxed file roots');
+    console.error('Unhandled Directory Traversal Exception:', err.stack);
+    return res.status(500).json({
+      error: 'File System Error',
+      details: err.message
+    });
+  }
+
+  res.status(200).json({
+    status: 'success',
+    content: `[File Content Mock for ${file}]`
+  });
+});
+
 app.listen(PORT, () => {
   console.log(`🎯 Target App running on port ${PORT}`);
 });

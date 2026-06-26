@@ -22,6 +22,11 @@ function buildFuzzPlan() {
     { path: '/.env',              desc: 'Sensitive file probe' },
     { path: '/api/users',         desc: 'User list probe' },
     { path: '/api/config',        desc: 'Config endpoint probe' },
+    { path: '/api/execute?cmd=127.0.0.1', desc: 'Command Injection - Safe Param' },
+    { path: '/api/execute?cmd=127.0.0.1;cat /etc/passwd', desc: 'Command Injection - Semicolon payload' },
+    { path: '/api/execute?cmd=127.0.0.1|ls', desc: 'Command Injection - Pipe payload' },
+    { path: '/api/files?file=logo.png', desc: 'Directory Traversal - Safe Param' },
+    { path: '/api/files?file=../../../../etc/passwd', desc: 'Directory Traversal - Traversal payload' },
   ];
 
   for (const r of getRoutes) {
