@@ -68,6 +68,36 @@ Open `http://localhost:5173` (or the printed port) in your browser.
 
 ---
 
+## ☁️ Daytona Cloud Deployment
+
+You can deploy the entire stack (both the main Sentinel application and the vulnerable target app) directly into persistent Daytona Cloud sandboxes.
+
+### 1. Initial Cloud Deployment
+To deploy both applications from scratch:
+```bash
+node backend/deploy_to_daytona.js
+```
+This script will:
+* Authenticate with the Daytona Cloud API using your `.env` keys.
+* Create a sandbox for the target vulnerable app, build it, run it, and export its public preview URL.
+* Create a sandbox for the Sandbox Sentinel dashboard, upload the pre-built frontend (`frontend/dist`) and backend, configure `.env` variables inside it, launch the server, and export the dashboard public preview URL.
+* Save the sandbox configuration details to `deployment.json`.
+
+### 2. Redeploying Updates
+If you make modifications to the source code or frontend and want to update the running Daytona Sandbox without creating new sandboxes:
+1. Rebuild the frontend locally:
+   ```bash
+   cd frontend
+   npm run build
+   cd ..
+   ```
+2. Redeploy the updated backend code and built frontend to the existing sandbox:
+   ```bash
+   node backend/redeploy_sentinel.js
+   ```
+
+---
+
 ## 🛠️ Simulation Details & Vectors
 
 ### A. Attack Vector Profiles
