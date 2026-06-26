@@ -628,3 +628,10 @@
   font-size: 1.4rem;
   flex-shrink: 0;
 }
+
+/* ── AI Incident Analyzer Static Scrollable Panel ── */
+.panel-right {
+  height: 760px;
+  max-height: 85vh;
+}
+
