@@ -3,8 +3,8 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { existsSync } from 'fs';
 
-import { DaytonaClient } from './daytona.js';
 import { createTestRun, getTestRun, updateTestRunStatus } from './telemetry.js';
 import { startAttackSimulation, stopAttackSimulation } from './attack.js';
 import { analyzeIncident } from './ai.js';
@@ -17,28 +17,25 @@ dotenv.config({ path: path.join(__dirname, '../.env') });
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+// The dummy app is a fixed, already-deployed sandbox — no dynamic creation needed
+const DUMMY_APP_URL = process.env.DUMMY_APP_URL || 'http://localhost:8080';
+
 app.use(cors());
 app.use(express.json());
 
-// Serve static frontend build if available
+// Serve static frontend build if available (same-origin deployment)
 const frontendBuild = path.join(__dirname, '../frontend/dist');
-import { existsSync } from 'fs';
 if (existsSync(frontendBuild)) {
   app.use(express.static(frontendBuild));
   console.log(`📦 Serving frontend build from ${frontendBuild}`);
 }
 
-// Initialize Daytona integration client
-const daytonaClient = new DaytonaClient();
-
-// Map of testRunId -> { sandboxInstance, previewUrl }
-const activeSandboxes = new Map();
-
-// GET /health - Check backend status
+// GET /health
 app.get('/health', (req, res) => {
   res.status(200).json({
     status: 'ok',
     timestamp: new Date().toISOString(),
+    dummyAppUrl: DUMMY_APP_URL,
     env: {
       nodeEnv: process.env.NODE_ENV,
       port: PORT,
@@ -48,96 +45,80 @@ app.get('/health', (req, res) => {
   });
 });
 
-// 4.1 CREATE TEST RUN
-// POST /api/test/run
-app.post('/api/test/run', (req, res) => {
-  const { target, attackProfile } = req.body;
-  
+// ── POST /api/test/run ───────────────────────────────────────────────────────
+// Start a new test run against either the fixed dummy app or a custom target URL.
+app.post('/api/test/run', async (req, res) => {
+  const { target, attackProfile, targetUrl: customTargetUrl } = req.body;
+
   if (!target || !attackProfile) {
-    return res.status(400).json({ error: 'Missing target or attackProfile parameters' });
+    return res.status(400).json({ error: 'Missing target or attackProfile' });
   }
 
-  // Generate unique run ID
   const testRunId = `run_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  
-  // Create state record immediately
-  createTestRun(testRunId, target, attackProfile);
 
-  // Trigger Daytona sandbox orchestration asynchronously
-  daytonaClient.createAndDeploySandbox(testRunId)
-    .then((deployResult) => {
-      // Save active sandbox instance
-      activeSandboxes.set(testRunId, {
-        sandboxInstance: deployResult.sandboxInstance,
-        previewUrl: deployResult.previewUrl
-      });
+  // Resolve the actual URL to attack
+  let resolvedTargetUrl;
+  if (customTargetUrl) {
+    // Custom URL provided by user — normalise (strip trailing slash)
+    resolvedTargetUrl = customTargetUrl.replace(/\/$/, '');
+  } else {
+    // Default: built-in dummy app
+    resolvedTargetUrl = DUMMY_APP_URL;
+  }
 
-      // Update state in telemetry
-      updateTestRunStatus(testRunId, 'running', {
-        sandboxId: deployResult.sandboxId,
-        previewUrl: deployResult.previewUrl
-      });
-
-      // Automatically trigger the attack simulation (defaults to 'low' intensity)
-      startAttackSimulation(testRunId, deployResult.previewUrl, 'low');
-    })
-    .catch((err) => {
-      console.error(`[Server] Error deploying sandbox for Run ${testRunId}:`, err);
-      updateTestRunStatus(testRunId, 'error', {
-        errorReason: err.message || 'Sandbox Deployment Failed'
-      });
+  // Check target is reachable first
+  try {
+    const checkUrl = customTargetUrl ? resolvedTargetUrl : `${resolvedTargetUrl}/api/test`;
+    const check = await fetch(checkUrl, { signal: AbortSignal.timeout(6000) });
+    // For custom targets we accept any HTTP response (even 4xx) — just needs to connect
+    if (!customTargetUrl && !check.ok) throw new Error(`Dummy app returned HTTP ${check.status}`);
+  } catch (err) {
+    return res.status(503).json({
+      error: 'Target app unreachable',
+      details: `Cannot reach ${resolvedTargetUrl} — ${err.message}`
     });
+  }
 
-  // Respond immediately with the run identifier
-  res.status(201).json({
-    testRunId,
-    instances: ['A']
+  // Create the run record and mark it as running
+  createTestRun(testRunId, target, attackProfile);
+  updateTestRunStatus(testRunId, 'running', {
+    sandboxId: customTargetUrl ? 'custom-target' : 'persistent-dummy-sandbox',
+    previewUrl: resolvedTargetUrl
   });
+
+  // Kick off run-once attack batch
+  startAttackSimulation(testRunId, resolvedTargetUrl, 'low');
+
+  res.status(201).json({ testRunId, instances: ['A'], targetUrl: resolvedTargetUrl });
 });
 
-// 4.2 START / MODIFY ATTACK SIMULATION
-// POST /api/test/:id/attack
+
+// ── POST /api/test/:id/attack ────────────────────────────────────────────────
+// Change attack intensity on a running test.
 app.post('/api/test/:id/attack', (req, res) => {
-  const testRunId = req.params.id;
+  const { id: testRunId } = req.params;
   const { intensity } = req.body;
 
   const run = getTestRun(testRunId);
-  if (!run) {
-    return res.status(404).json({ error: `Test run ${testRunId} not found` });
-  }
-
+  if (!run) return res.status(404).json({ error: `Run ${testRunId} not found` });
   if (run.status !== 'running') {
-    return res.status(400).json({ error: `Test run is in status '${run.status}', must be 'running' to change attack configuration.` });
+    return res.status(400).json({ error: `Run is '${run.status}', must be 'running'` });
   }
 
   const validIntensities = ['low', 'medium', 'high'];
   const finalIntensity = validIntensities.includes(intensity) ? intensity : 'low';
 
-  // Stop previous simulation
   stopAttackSimulation(testRunId);
-
-  // Update configuration in state
   run.intensity = finalIntensity;
-
-  // Restart simulation with new settings
   startAttackSimulation(testRunId, run.previewUrl, finalIntensity);
 
-  res.status(200).json({
-    status: 'running',
-    intensity: finalIntensity,
-    eventsGenerated: run.events.length
-  });
+  res.status(200).json({ status: 'running', intensity: finalIntensity, eventsGenerated: run.events.length });
 });
 
-// 4.3 TELEMETRY STREAM / METRICS RETRIEVAL
-// GET /api/test/:id/telemetry
+// ── GET /api/test/:id/telemetry ──────────────────────────────────────────────
 app.get('/api/test/:id/telemetry', (req, res) => {
-  const testRunId = req.params.id;
-  const run = getTestRun(testRunId);
-
-  if (!run) {
-    return res.status(404).json({ error: `Test run ${testRunId} not found` });
-  }
+  const run = getTestRun(req.params.id);
+  if (!run) return res.status(404).json({ error: `Run ${req.params.id} not found` });
 
   res.status(200).json({
     id: run.id,
@@ -155,86 +136,51 @@ app.get('/api/test/:id/telemetry', (req, res) => {
   });
 });
 
-// 4.4 AI INCIDENT ANALYSIS
-// POST /api/test/:id/analyze
+// ── POST /api/test/:id/analyze ───────────────────────────────────────────────
+// Run Gemini AI analysis using collected telemetry events (no sandbox log fetch needed).
 app.post('/api/test/:id/analyze', async (req, res) => {
-  const testRunId = req.params.id;
-  const run = getTestRun(testRunId);
+  const run = getTestRun(req.params.id);
+  if (!run) return res.status(404).json({ error: `Run ${req.params.id} not found` });
 
-  if (!run) {
-    return res.status(404).json({ error: `Test run ${testRunId} not found` });
-  }
-
-  const sandboxInfo = activeSandboxes.get(testRunId);
-  if (!sandboxInfo) {
-    return res.status(400).json({ error: `Active sandbox instance not found for run ${testRunId}` });
-  }
-
-  updateTestRunStatus(testRunId, 'analyzing');
+  updateTestRunStatus(req.params.id, 'analyzing');
 
   try {
-    // 1. Fetch live application logs from the Daytona sandbox container
-    const logs = await daytonaClient.fetchLogs(sandboxInfo.sandboxInstance);
-    
-    // 2. Call Gemini AI to analyze metrics + logs
-    const aiReport = await analyzeIncident(run.attackProfile, run.metrics, logs);
+    // Build a log summary from collected telemetry events
+    const logLines = run.events.slice(-100).map(e =>
+      `[${e.timestamp}] ${e.method} ${e.route} → HTTP ${e.status} (${e.latency_ms}ms)${e.error ? ' ERROR: ' + e.error : ''}`
+    ).join('\n');
 
-    // 3. Save report and complete status
+    const aiReport = await analyzeIncident(run.attackProfile, run.metrics, logLines);
     run.aiReport = aiReport;
-    updateTestRunStatus(testRunId, 'running'); // Keep running so user can view/interact or stop manually
+    updateTestRunStatus(req.params.id, 'running');
 
     res.status(200).json(aiReport);
   } catch (error) {
-    console.error(`[Server] AI Analysis failed for Run ${testRunId}:`, error);
-    updateTestRunStatus(testRunId, 'running');
+    console.error(`[Server] AI Analysis error:`, error);
+    updateTestRunStatus(req.params.id, 'running');
     res.status(500).json({ error: 'AI Analysis failed', details: error.message });
   }
 });
 
-// 4.5 STOP / DESTROY TEST RUN
-// POST /api/test/:id/stop
-app.post('/api/test/:id/stop', async (req, res) => {
-  const testRunId = req.params.id;
-  const run = getTestRun(testRunId);
+// ── POST /api/test/:id/stop ──────────────────────────────────────────────────
+app.post('/api/test/:id/stop', (req, res) => {
+  const run = getTestRun(req.params.id);
+  if (!run) return res.status(404).json({ error: `Run ${req.params.id} not found` });
 
-  if (!run) {
-    return res.status(404).json({ error: `Test run ${testRunId} not found` });
-  }
+  stopAttackSimulation(req.params.id);
+  updateTestRunStatus(req.params.id, 'stopped', { stoppedAt: new Date().toISOString() });
 
-  console.log(`[Server] Stopping test run ${testRunId}...`);
-  
-  // 1. Stop the attack simulator interval
-  stopAttackSimulation(testRunId);
-
-  // 2. Retrieve and delete the Daytona sandbox
-  const sandboxInfo = activeSandboxes.get(testRunId);
-  if (sandboxInfo) {
-    try {
-      await daytonaClient.destroySandbox(sandboxInfo.sandboxInstance);
-      activeSandboxes.delete(testRunId);
-    } catch (err) {
-      console.error(`[Server] Failed to clean up sandbox for run ${testRunId}:`, err);
-    }
-  }
-
-  // 3. Mark run as stopped in telemetry store
-  updateTestRunStatus(testRunId, 'stopped', {
-    stoppedAt: new Date().toISOString()
-  });
-
-  res.status(200).json({
-    status: 'stopped'
-  });
+  res.status(200).json({ status: 'stopped' });
 });
 
-// Catch-all: Serve React frontend for non-API routes (SPA routing)
+// ── Catch-all SPA routing ─────────────────────────────────────────────────────
 if (existsSync(frontendBuild)) {
   app.get('*', (req, res) => {
     res.sendFile(path.join(frontendBuild, 'index.html'));
   });
 }
 
-// Start listening
 app.listen(PORT, () => {
-  console.log(`🚀 Sandbox Sentinel Backend listening on port ${PORT}`);
+  console.log(`🚀 Sandbox Sentinel running on port ${PORT}`);
+  console.log(`🎯 Dummy target: ${DUMMY_APP_URL}`);
 });
