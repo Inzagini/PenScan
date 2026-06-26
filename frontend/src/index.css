@@ -1,0 +1,138 @@
+/* Design System - Sandbox Sentinel */
+:root {
+  --font-sans: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+  /* Color System */
+  --bg-base: #060911;
+  --bg-surface: #0e1424;
+  --bg-card-header: rgba(18, 26, 47, 0.6);
+  --color-primary: #06b6d4;      /* Cyber Cyan */
+  --color-primary-rgb: 6, 182, 212;
+  --color-accent: #8b5cf6;       /* Electric Violet */
+  --color-danger: #f43f5e;       /* Rose Attack */
+  --color-danger-rgb: 244, 63, 94;
+  --color-warning: #f59e0b;      /* Amber Warning */
+  --color-success: #10b981;      /* Emerald Online */
+  
+  /* Text Colors */
+  --text-main: #f8fafc;
+  --text-muted: #64748b;
+  --text-dimmed: #334155;
+  
+  /* Borders & Shadows */
+  --border-dim: rgba(255, 255, 255, 0.05);
+  --border-active: rgba(6, 182, 212, 0.35);
+  --border-danger: rgba(244, 63, 94, 0.35);
+  --shadow-glow: 0 0 20px rgba(6, 182, 212, 0.15);
+  --shadow-glow-danger: 0 0 25px rgba(244, 63, 94, 0.2);
+  
+  --transition-smooth: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  background-image: 
+    radial-gradient(circle at 10% 20%, rgba(6, 182, 212, 0.05) 0%, transparent 40%),
+    radial-gradient(circle at 90% 80%, rgba(139, 92, 246, 0.05) 0%, transparent 40%);
+  background-attachment: fixed;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-base);
+}
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-primary);
+}
+
+/* Animations */
+@keyframes pulse-glow {
+  0%, 100% {
+    opacity: 0.4;
+    box-shadow: 0 0 10px rgba(6, 182, 212, 0.1);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 20px rgba(6, 182, 212, 0.4);
+  }
+}
+
+@keyframes pulse-glow-danger {
+  0%, 100% {
+    opacity: 0.4;
+    box-shadow: 0 0 10px rgba(244, 63, 94, 0.1);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 25px rgba(244, 63, 94, 0.5);
+  }
+}
+
+@keyframes scanline {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+/* Utilities */
+.glow-cyan {
+  box-shadow: var(--shadow-glow);
+  border-color: var(--border-active);
+}
+
+.glow-rose {
+  box-shadow: var(--shadow-glow-danger);
+  border-color: var(--border-danger);
+}
+
+/* Scanning scanline effect */
+.scanline-overlay::after {
+  content: " ";
+  display: block;
+  position: absolute;
+  top: 0; left: 0; bottom: 0; right: 0;
+  background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+  z-index: 10;
+  background-size: 100% 2px, 3px 100%;
+  pointer-events: none;
+}
+
+.scanline-moving::before {
+  content: "";
+  position: absolute;
+  width: 100%;
+  height: 4px;
+  background: rgba(6, 182, 212, 0.2);
+  animation: scanline 6s linear infinite;
+  opacity: 0.8;
+  z-index: 5;
+  pointer-events: none;
+}
